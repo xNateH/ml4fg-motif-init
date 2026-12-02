@@ -1,0 +1,92 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[style=nature,doi=false,url=false,isbn=false]{biblatex}
+\usepackage[hidelinks]{hyperref}
+\addbibresource{references.bib}
+\graphicspath{{../figures/}}
+
+\title{Does knowing the motifs help? Initializing enhancer activity CNNs with known transcription factor motifs\\[4pt]\large Interim report}
+\author{Nathan Haile}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Enhancers are short pieces of DNA that turn on nearby genes. How strongly an enhancer works depends mostly on which transcription factor (TF) binding motifs it contains. DeepSTARR~\cite{deepstarr} is a convolutional neural network (CNN) that predicts enhancer activity in fly cells from 249 base pair (bp) sequences. It has two outputs, developmental (dev) and housekeeping (hk) activity. The filters in its first layer often end up looking like motifs that are allready in the JASPAR database~\cite{jaspar}.
+
+My question is whether it helps to start those filters from the JASPAR motifs instead of random weights. I look at three things: whether this helps the model learn from less data, how the motifs change during training, and whether dev and hk activity benefit differently. Dev enhancers use many different motifs (GATA, AP-1, twist, Trl) while hk enhancers mostly use Dref~\cite{deepstarr}, so I expect dev to benefit more. DanQ~\cite{danq} and ExplaiNN~\cite{explainn} also start filters from JASPAR motifs, but they predict classes instead of activity levels and do not compare against random starts at different data sizes.
+
+\section{Data}
+I use the STARR-seq data from \emph{Drosophila} S2 cells released with DeepSTARR~\cite{deepstarr}. STARR-seq measures how strongly a DNA fragment turns on a reporter gene. It was run seperately with a developmental and a housekeeping promoter, so each sequence has two labels (log2 enrichment). Data is already split into 402,296 training, 40,570 validation and 41,186 test sequences. Validation and test are both from chromosome 2R. I one-hot encode each sequence into a $4 \times 249$ matrix. Only 18 training sequences contain an unknown base (N), and I encode it as all zeros.
+
+The dev and hk labels have a correlation of 0.43 (Figure~\ref{fig:labels}). Dev activity looks roughly normal with a small right tail. Hk activity has a second bump between 4 and 6, which is a group of strong housekeeping enhancers. I call a sequence active if its label is above the 90th percentile of the training labels (2.33 for dev, 1.72 for hk). I use these active sequences as second test set, so that a model can't score well just by getting the many weak sequences right. In the test set, 9.6\% of sequences are active for dev and 10.5\% for hk.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\linewidth]{fig_labels}
+\caption{Training labels. Left and middle: dev and hk log2 enrichment. Right: dev against hk.}
+\label{fig:labels}
+\end{figure}
+
+For principal component analysis (PCA), I counted all 256 possible 4-mers in 20,000 random training sequences. The PCA shows no clusters (Figure~\ref{fig:pca}). The first component explains 9.9\% of the variance and is almost the same as GC content, the fraction of G and C bases (correlation $-0.95$). The second explains 7.8\% and is not related to GC content. Active sequences are spread through the middle of the plot. A linear model on the first 10 components explains very little of the activity ($R^2$ of 0.048 for dev and 0.014 for hk). So simple sequence composition does not predict activity well.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.75\linewidth]{fig_pca}
+\caption{PCA of 4-mer counts for 20,000 training sequences, colored by dev (left) and hk (right) activity.}
+\label{fig:pca}
+\end{figure}
+
+\section{Methods}
+\textbf{Model.} I rewrote DeepSTARR in PyTorch following the authors' code~\cite{deepstarr}. It has four convolutional layers and two fully connected layers, with batch normalization and dropout, and two outputs. The loss is the mean squared error of dev plus that of hk. I train with Adam (learning rate 0.002, batch size 128) for up to 100 epochs and stop when the validation loss has not improved for 10 epochs. I changed one setting, the batch normalization momentum, from the Keras value of 0.99 to the PyTorch default of 0.1. With 0.99 the model did very badly on small training sets in a test on synthetic data.
+
+\textbf{First layer.} The original model has 256 filters of width 7\,bp. JASPAR 2024 has 286 insect motifs, between 5 and 21\,bp long, and 176 of them are longer than 7\,bp. So for the motif experiments I use 384 filters of width 19\,bp. The 98 extra filters are random in every condition. I also train both sizes with random weights on all the data to compare them.
+
+\textbf{Turning motifs into filters.} For each motif I take the base probabilities at each position, add a small pseudocount, take log2, and subtract the mean over the four bases. The result goes in the middle of the 19\,bp filter and the rest is zero. As a check, 285 of the 286 filters respond most strongly to their own motif when it is placed in random DNA.
+
+\textbf{Conditions.} I trained four versions on the same random 10\% of the training data (40,230 sequences), one run each:
+\emph{random} (all filters random),
+\emph{frozen} (motif filters never change),
+\emph{warm-up} (motif filters frozen for 2 epochs, then trained), and
+\emph{warm-up rescaled} (like warm-up, but the motif filters are first scaled down to the size of the random filters).
+I added the rescaled version because the motif filters start about 100 times larger than the random ones (standard deviation 1.66 against 0.0164). Adam changes every weight by about same amount per step, so large weights change very little in relative terms.
+
+\textbf{Baseline and evaluation.} As a simple baseline I fit a ridge regression on 5-mer counts. I score every model by the Pearson correlation (PCC) between predicted and measured activity on the test set, for all sequences and for active ones only.
+
+\section{Preliminary results}
+Table~\ref{tab:results} lists every run so far. My DeepSTARR with the original first layer gets a test PCC of 0.674 for dev and 0.752 for hk, close to the published 0.68 and 0.74~\cite{deepstarr}. So my version works. It trained in 7 minutes on one graphics card. The ridge baseline is much worse, especially on active sequences. The wider first layer (384$\times$19) does about as well for hk but 0.023 worse for dev. With one run I can't tell if that difference is real.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llcccc}
+\toprule
+ & & \multicolumn{2}{c}{All test sequences} & \multicolumn{2}{c}{Active only} \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6}
+Model & Training data & Dev & Hk & Dev & Hk \\
+\midrule
+5-mer ridge & 100\% & 0.516 & 0.549 & 0.182 & 0.484 \\
+DeepSTARR 256$\times$7, random & 100\% & 0.674 & 0.752 & 0.372 & 0.662 \\
+DeepSTARR 384$\times$19, random & 100\% & 0.651 & 0.747 & 0.309 & 0.656 \\
+\midrule
+384$\times$19, random & 10\% & 0.464 & 0.594 & 0.158 & 0.506 \\
+384$\times$19, frozen motifs & 10\% & 0.503 & 0.632 & 0.185 & 0.531 \\
+384$\times$19, warm-up & 10\% & 0.507 & 0.632 & 0.180 & 0.534 \\
+384$\times$19, warm-up rescaled & 10\% & 0.493 & 0.632 & 0.176 & 0.551 \\
+\bottomrule
+\end{tabular}
+\caption{Test PCC for each run (one seed each). The published DeepSTARR values are 0.68 (dev) and 0.74 (hk).}
+\label{tab:results}
+\end{table}
+
+With 10\% of the training data, all three motif versions beat random. Warm-up raises dev PCC from 0.464 to 0.507 and hk from 0.594 to 0.632. Freezing the motifs does just as well. Dev and hk improve by about the same amount, so I don't see the bigger dev gain I expected yet. these are single runs, so I need more seeds before I can say the gain is real.
+
+I also checked how much each motif filter changed during training. Without rescaling, the filters barely changed (median correlation 0.997 between start and end), so warm-up ended up being the same as freezing. With rescaling they changed a lot (median 0.609), and the test PCC stayed about the same. The motifs that changed the most (ovo, hr3, E(spl)m3-HLH, Ets65A, Elba1) are not the ones DeepSTARR found most important (GATA, AP-1, Dref).
+
+\section{Next steps}
+Because warm-up without rescaling is the same as freezing, I plan to use the rescaled version as the main fine-tuned condition. For the final report I will train random, frozen, fine-tuned and shuffled-motif versions on 10\%, 25\% and 100\% of the data with 3 seeds each, plus more seeds for both baselines. At 10\% I will also run the ablations: no warm-up, random motifs, single-nucleotide filters, motif columns shuffled across motifs, and a penalty for moving away from the starting motifs. Last, I will turn the trained filters back into motifs~\cite{koo} and compare them to JASPAR with Tomtom~\cite{tomtom}.
+
+\printbibliography
+\end{document}

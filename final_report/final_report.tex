@@ -1,0 +1,107 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage[style=nature,doi=false,url=false,isbn=false]{biblatex}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\addbibresource{references.bib}
+\graphicspath{{figures/}}
+% Set this to the public GitHub link before submitting, e.g. \url{https://github.com/USERNAME/ml4fg-motif-init}
+\newcommand{\repolink}{\url{https://github.com/xNateH/ml4fg-motif-init}}
+
+\title{Does knowing the motifs help? Initializing enhancer activity CNNs with known transcription factor motifs}
+\author{Nathan Haile\\[2pt] \small Final project for COMS 4762: Machine Learning for Functional Genomics (Fall 2026)}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Convolutional neural networks (CNNs) that predict enhancer activity from DNA sequence often learn transcription factor (TF) motifs in their first layer that are already in databases like JASPAR. I tested whether starting the first-layer filters of DeepSTARR from the 286 JASPAR insect motifs helps it learn from less data. I trained on 10\%, 25\% and 100\% of the data with 3 seeds each. Motif initialization improved a version of DeepSTARR with wide 19 base pair (bp) filters by up to 0.03 in test Pearson correlation. The original model with 7\,bp random filters did better than every motif-initialized model, and starting it from motifs did not help. Control filters with no real motif content gave most of the same gain. Developmental (dev) and housekeeping (hk) enhancers benefited by about the same amount. When the motifs could change during training, only 29\% still matched their original motif, and the network relied mostly on the filters it learned from scratch. Known motifs do not make a well-designed enhancer CNN learn faster.
+\end{abstract}
+
+\section{Introduction}
+Enhancers are short pieces of DNA that turn on nearby genes. An enhancer's strength depends mostly on which TF binding motifs it contains and how they are arranged. DeepSTARR~\cite{deepstarr} is a CNN that predicts enhancer activity in \emph{Drosophila} S2 cells from 249\,bp sequences, with one output for dev and one for hk activity. The filters in its first layer often learn motifs that are allready catalogued in JASPAR~\cite{jaspar}, as in other CNNs trained on regulatory DNA~\cite{koo}.
+
+If the network learns these motifs anyway, it might learn faster from fewer examples when it starts from them. I tested this by initializing DeepSTARR's first-layer filters from the 286 JASPAR insect motifs (Fig.~\ref{fig:overview}) and comparing against random initialization at three training set sizes. I asked three questions. Does motif initialization improve test performance, especially with little data? How do the motifs change during training? Do dev and hk enhancers benefit differently? Dev enhancers use many different motifs (GATA, AP-1, twist, Trl) while hk enhancers rely mostly on Dref~\cite{deepstarr}, so I expected a larger gain for dev.
+
+DanQ~\cite{danq} and ExplaiNN~\cite{explainn} also start filters from JASPAR motifs, but they predict classes (bound or not bound) and treat motif initialization as a fixed design choice. I add a controlled comparison for a regression task. It uses the same architecture, data subsets and seeds with and without motifs, plus control filters that keep the shape of motifs but not their content. The DeepSTARR architecture, data and published results come from de Almeida et al.~\cite{deepstarr}. The PyTorch reimplementation, the motif initialization, the experiments and the analysis are mine.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.62\linewidth]{fig_overview}
+\caption{Overview. In the motif conditions, 286 of the 384 first-layer filters start as JASPAR insect motifs and 98 start random. The rest of the network is DeepSTARR, which predicts dev and hk activity.}
+\label{fig:overview}
+\end{figure}
+
+\section{Methods}
+\textbf{Data.} I used the genome-wide UMI-STARR-seq data released with DeepSTARR~\cite{deepstarr}. STARR-seq measures how strongly each DNA fragment turns on a reporter gene. Here it was run seperately with a developmental and a housekeeping promoter, which gives two log2 enrichment labels per sequence. The data are split into 402,296 training, 40,570 validation and 41,186 test sequences of 249\,bp, with validation and test both from chromosome 2R. I one-hot encoded each sequence ($4 \times 249$, unknown bases as zeros). For smaller training sets I drew nested random subsets of 10\% and 25\% of the training data, one per seed, and every model at a given seed used the same subset.
+
+\textbf{Model and training.} I rewrote DeepSTARR in PyTorch following authors' code~\cite{deepstarr}: four convolutional layers with batch normalization and max pooling, two fully connected layers of 256 units with dropout 0.4, and two linear outputs. The loss is the sum of the mean squared errors for dev and hk. I kept the original training setup (Adam, learning rate 0.002, batch size 128, up to 100 epochs, early stopping after 10 epochs without improvement in validation loss). The one change is the batch normalization momentum. I used the PyTorch default (0.1) instead of the Keras value (0.99), because the Keras value made predictions very poor on small training sets in a test on synthetic data.
+
+\textbf{First layer.} The original first layer has 256 filters of width 7\,bp. There are 286 JASPAR 2024 insect motifs and 176 of them are longer than 7\,bp, so the main motif experiments use 384 filters of width 19\,bp. The 98 filters beyond motifs stay random in every condition. I also built a motif version of the original 256$\times$7 layer from the 256 motifs with the most information in their best 7\,bp window, trimmed to that window, so it has no random filters left.
+
+\textbf{Motif filters.} For each motif I took the base probabilities at each position, added a pseudocount of 0.01, took log2 and subtracted the mean over the four bases, then placed the result in the middle of the filter with zeros around it. These filters start about 100 times larger than the random ones (standard deviation 1.66 vs 0.0164). Adam changes every weight by roughly the same amount per step, so unscaled motifs barely move during training. Unless noted, I rescaled motif and control filters to the standard deviation of the random filters.
+
+\textbf{Conditions.} The main comparison used seven models at 10\%, 25\% and 100\% of the training data with 3 seeds each. With the 384$\times$19 layer: \emph{random}; \emph{frozen} (motif filters never updated); \emph{fine-tuned} (motif filters frozen for 2 epochs while the rest of the network adapts, then trained, with the optimizer state of the first layer reset at that point); and \emph{shuffled} (like fine-tuned, but the positions inside each motif are shuffled). With the original 256$\times$7 layer: \emph{random}, \emph{frozen} and \emph{fine-tuned}. I added the 256$\times$7 models after a peer reviewer pointed out that the wide random model could be a handicapped baseline. At 10\% I ran more variations of the fine-tuned 384$\times$19 model with 3 seeds each:
+no rescaling;
+no warm-up;
+an L2 penalty $\lambda \lVert W - W_0 \rVert^2$ that pulls motif filters back toward their starting values (the ``motif prior'', $\lambda$ picked from $\{0.001, 0.01, 0.1, 1\}$ by validation loss with seed 0);
+motif columns permuted across all motifs, which keeps the overall base composition of the motifs but breaks every motif;
+random position weight matrices (PWMs) with columns drawn from a flat Dirichlet distribution; and
+single-nucleotide filters (all-A, C, G or T).
+To test whether filter count or width explains the difference between the two random models, I also trained random 384$\times$7 and 256$\times$19 models at 10\%.
+
+\textbf{Evaluation.} I scored every model by the Pearson correlation (PCC) between predicted and measured activity on the test set, for each output. I also computed PCC on active sequences only, defined as labels above the 90th percentile of the training labels, so that a model cannot do well just by fitting the many weak sequences. Before running anything I fixed a rule: a condition helps if its PCC gain over random, paired by seed, is at least 0.01 on average and larger than twice the standard deviation of the per-seed gains.
+
+\textbf{Motif analysis.} For the full-data 384$\times$19 models with seed 0, I turned each first-layer filter back into a motif from the test subsequences that activate it above half its maximum~\cite{koo}. I trimmed uninformative positions at the ends and matched each one to the 286 JASPAR motifs with Tomtom~\cite{tomtom}, counting a match when the Benjamini--Hochberg q-value was below 0.05. To see which filters each output relies on, I switched off one filter at a time and measured the drop in test PCC.
+
+All 90 runs used one NVIDIA L4 graphics card on Google Cloud. A full-data run takes about 7 minutes on its own.
+
+\section{Results}
+\textbf{The reimplementation matches DeepSTARR.} With the original 256$\times$7 first layer and all the training data, my model reaches a test PCC of 0.672 for dev and 0.752 for hk, close to the published 0.68 and 0.74~\cite{deepstarr}.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.88\linewidth]{fig_final_curve}
+\caption{Test PCC against training set size (mean and standard deviation over 3 seeds). Solid lines use the 384$\times$19 first layer and dashed lines the original 256$\times$7 layer. Points are shifted slightly sideways so the error bars do not overlap.}
+\label{fig:curve}
+\end{figure}
+
+\textbf{Motifs help the wide model but not the original one.} Starting the 384$\times$19 model from motifs improved it at small training sizes (Fig.~\ref{fig:curve}). Fine-tuned motifs raised test PCC by 0.027 for dev and 0.032 for hk at 10\% and by 0.026 and 0.021 at 25\%, which passes the pre-registered rule at both sizes. At 100\% the gain was gone (0.006 for dev and $-0.002$ for hk). The peer reviewer's concern was right. The wide random model is worse than the original 256$\times$7 model at every size, by 0.052 for dev at 10\% and 0.014 at 100\%, and no motif model closed that gap. Starting the 256$\times$7 model from motifs did not help either. Fine-tuned motifs were 0.020 worse for dev at 10\% and within 0.002 of random at 25\% and 100\%, and frozen motifs were worse at every size.
+
+The difference between the two random models comes from filter width, not filter count (Fig.~\ref{fig:ablation}). At 10\%, a random 384$\times$7 model does as well as 256$\times$7 (dev 0.511 vs 0.513), while a random 256$\times$19 model is as poor as 384$\times$19 (0.451 vs 0.461). Wide random filters learn badly from little data, and starting them from motifs partly makes up for this.
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.9\linewidth]{fig_final_ablation}
+\caption{Test PCC with 10\% of the training data (mean and standard deviation over 3 seeds). Grey: random initialization with different first-layer sizes. Orange: motif initialization, with the 384$\times$19 layer unless the label says 256$\times$7. Green: control filters. The solid and dashed vertical lines mark random 384$\times$19 and random 256$\times$7.}
+\label{fig:ablation}
+\end{figure}
+
+\textbf{Most of the gain is not specific to motifs.} At 10\%, control filters improved the wide model almost as much as real motifs (Fig.~\ref{fig:ablation}). For hk, shuffled motifs, permuted columns, random PWMs and single-nucleotide filters all gained 0.030 to 0.040, the same as or more than fine-tuned motifs (0.032). For dev, real motifs did a bit better than shuffled, permuted and random PWM filters (0.027 vs 0.012 to 0.016), but single-nucleotide filters gained 0.031. Dev and hk improved by about the same amount, so the data do not support my hypothesis that dev enhancers benefit more.
+
+\textbf{How the motifs are trained barely matters.} Without rescaling, motif filters hardly changed (median correlation 0.998 between start and end of training) and the model did slightly better than with rescaling (dev gain 0.037). Skipping the warm-up gave 0.021 for dev. The motif prior picked $\lambda = 0.01$, kept motifs closer to their start (median correlation 0.728 vs 0.589) and gave about the same PCC as plain fine-tuning (dev gain 0.033, hk 0.029).
+
+\begin{figure}[tb]
+\centering
+\includegraphics[width=0.88\linewidth]{fig_final_motifs}
+\caption{Motif analysis of the full-data 384$\times$19 models (seed 0). Left: filters whose learned motif matches any JASPAR motif (Tomtom q $<$ 0.05). Middle: motif filters that still match the motif they started from. Right: share of the total drop in PCC, when filters are switched off one at a time, that comes from the 98 random filters (averaged over dev and hk). The dotted line is their share of all filters.}
+\label{fig:motifs}
+\end{figure}
+
+\textbf{Fine-tuned motifs turn into something else.} In the frozen model, 92\% of motif filters were recovered as their own JASPAR motif, which shows that the analysis works (Fig.~\ref{fig:motifs}). In the fine-tuned model only 29\% still matched their starting motif, and 42\% of all its filters matched any JASPAR motif, compared with 20\% in the random model. The fine-tuned model also relied mostly on its 98 random filters: they made up 17 of the 20 most important filters for each output and 58\% of the total importance, although they are 26\% of the filters. In the frozen model, the top 20 filters were all motifs. The most important ones for dev were GATAd, so, Mitf and Doc2, and for hk Hsf, schlank, ken and ZIPIC. GATA fits what DeepSTARR found for dev~\cite{deepstarr}, but Dref ranked only 371st of 384 for hk.
+
+\section{Discussion}
+Things did not turn out how I expected. Motif initialization helped only a model with wide first-layer filters, and that model was worse to begin with. With the original 7\,bp filters, random initialization was as good or better at every training size. This fits Koo and Eddy~\cite{koo}, who showed that depending on the architecture, CNNs can learn partial motifs in the first layer and assemble them in deeper layers. A network like that may not need whole motifs handed to it. the controls point the same way. Most of the gain came from starting with any structured filters, not from motif content. When motifs were free to change, the network mostly replaced them and leaned on its random filters.
+
+The hardest problem was the scale of the motif filters. Unscaled they hardly change, so the interim ``fine-tuned'' runs were effectively frozen. Rescaling fixed this, but it made little difference to accuracy. The other main issue was the baseline. Without the peer reviewer's suggestion, I would have reported a real-looking gain that was really a weak baseline being repaired.
+
+All models were tested on one held-out chromosome with 3 seeds, and the smallest training set still had 40,230 sequences. Single-filter ablation underrates motifs that have close copies in the filter set (JASPAR has several GATA motifs), which may explain the low rank of Dref. Next steps would be much smaller training sets (1\% or less), using motifs as extra fixed features next to a normal learned first layer, and testing on other enhancer datasets.
+
+\textbf{Code and data.} All code, notebooks and results are at \repolink. The data is the DeepSTARR release~\cite{deepstarr}, used as released, and a copy is in a Google Drive folder at \url{https://drive.google.com/drive/folders/116oxRs20-V1Qy1J0qDRZzQhbIocyalgS}. The original source is \url{https://data.starklab.org/almeida/DeepSTARR/Data}, and \texttt{data/download.sh} in the repository downloads it from there.
+
+\printbibliography
+\end{document}

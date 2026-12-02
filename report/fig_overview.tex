@@ -1,0 +1,39 @@
+% Figure 1: project overview. Build with: pdflatex -output-directory=../figures fig_overview.tex
+\documentclass[tikz,border=4pt]{standalone}
+\usetikzlibrary{arrows.meta}
+\definecolor{motif}{RGB}{214,96,77}
+\definecolor{rand}{RGB}{150,150,150}
+\definecolor{dev}{RGB}{33,102,172}
+\definecolor{hk}{RGB}{200,120,20}
+\begin{document}
+\sffamily
+\begin{tikzpicture}[>={Stealth[length=2.2mm]}, font=\small,
+  box/.style={draw, rounded corners=2pt, minimum height=9mm, align=center, fill=white}]
+
+% input sequence
+\node[box, minimum width=27mm, font=\ttfamily\small] (seq) at (0,0) {...TGATAAGCA...};
+\node[font=\footnotesize, align=center] at (0,-0.95) {DNA sequence\\249 bp, one-hot};
+
+% first layer: a stack of motif filters and random filters
+\foreach \i in {3,...,9} {\fill[motif!80] (2.6, -1.2+\i*0.26) rectangle (3.7, -1.0+\i*0.26);}
+\foreach \i in {0,1,2} {\fill[rand!70] (2.6, -1.2+\i*0.26) rectangle (3.7, -1.0+\i*0.26);}
+\node[right, text=motif!90!black, align=left, font=\footnotesize] at (3.75,0.55) {286 JASPAR\\motif filters};
+\node[right, text=rand!70!black, align=left, font=\footnotesize] at (3.75,-0.9) {98 random};
+\node[font=\footnotesize, align=center] at (3.15,-1.75) {first layer\\384 filters $\times$ 19 bp};
+
+% motif database feeding the first layer
+\node[box, draw=motif, text=motif!90!black, font=\footnotesize, minimum height=7mm] (jaspar) at (3.15,2.4) {JASPAR 2024 insect motifs};
+\draw[->, motif, thick] (jaspar.south) -- (3.15,1.45) node[midway, right, font=\footnotesize] {initialize};
+
+% rest of the network and the two outputs
+\node[box, minimum width=26mm] (cnn) at (7.6,0) {3 conv layers\\+ 2 dense layers};
+\node[box, draw=dev, text=dev, minimum height=7mm, minimum width=27mm] (dev) at (11.4,0.6) {developmental};
+\node[box, draw=hk, text=hk, minimum height=7mm, minimum width=27mm] (hk) at (11.4,-0.6) {housekeeping};
+\node[font=\footnotesize] at (11.4,1.35) {enhancer activity};
+
+\draw[->] (seq.east) -- (2.5,0);
+\draw[->] (5.55,0) -- (cnn.west);
+\draw[->] (cnn.east) -- (dev.west);
+\draw[->] (cnn.east) -- (hk.west);
+\end{tikzpicture}
+\end{document}

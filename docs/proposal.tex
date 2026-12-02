@@ -1,0 +1,52 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{parskip}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\setlist{nosep,leftmargin=*}
+\setlength{\parskip}{4pt}
+
+\begin{document}
+
+\begin{center}
+{\large\textbf{Does knowing the motifs help? Initializing enhancer activity CNNs\\with known transcription factor motifs}}\\[3pt]
+Nathan Haile (individual project), MS Express in Computer Science, Machine Learning track
+\end{center}
+
+\textbf{Biological question.}
+Enhancers are short DNA sequences that turn on nearby genes, and their strength depends mostly on which transcription factor (TF) binding motifs they contain and how those are arranged. Convolutional neural networks (CNNs) like DeepSTARR~\cite{deepstarr} predict enhancer activity from sequence, and their first-layer filters often end up looking like motifs already catalogued in JASPAR~\cite{jaspar}. I ask whether a CNN that starts from this motif vocabulary learns enhancer activity from less data, how the motifs change when fine-tuned, and whether developmental and housekeeping enhancers benefit differently. Developmental enhancers use a diverse set of TF motifs (GATA, AP-1, twist, Trl) while housekeeping ones rely on fewer, such as Dref~\cite{deepstarr}, so I expect a larger gain for developmental activity. DanQ~\cite{danq} and ExplaiNN~\cite{explainn} already initialize filters from JASPAR, but for classification tasks and as a fixed design choice. The new part here is measuring the benefit across training set sizes for quantitative enhancer activity, with controls that separate motif knowledge from simply starting with structured weights.
+
+\textbf{ML methods.}
+I will reimplement DeepSTARR in PyTorch: a one-hot 249\,bp sequence ($249 \times 4$) passes through four convolutional layers and two fully connected layers into two linear outputs (developmental and housekeeping activity), trained with summed mean squared error~\cite{deepstarr}. The original first layer has 256 filters of width 7\,bp, but 176 of the 286 JASPAR insect motifs are longer, so every model uses 384 filters of width 19\,bp (about 0.67M parameters, small enough to train quickly). I train the original once to confirm this change alone does not affect performance. The filter count is fixed across conditions, so in motif conditions 286 motif filters sit alongside 98 random ones that can still learn patterns not in the database.
+
+\emph{Motif-to-filter conversion.} Each position frequency matrix (plus a pseudocount) is converted to log probabilities, centered at each position by subtracting the mean over the four bases, and placed in the middle of the 19\,bp window with zero padding. Padded positions contribute nothing, and batch normalization after each filter puts short and long motifs on roughly equal footing. Rescaling to the random initialization's variance may still change how fast filters train, so I test it as an ablation.
+
+\emph{Main conditions} (1\%, 10\% and 100\% of training data, 3 seeds each, 36 runs):
+\begin{enumerate}
+\item \textbf{Random} (baseline): all 384 filters randomly initialized.
+\item \textbf{Motif, frozen}: 286 filters from JASPAR, held fixed throughout.
+\item \textbf{Motif, warm-up then fine-tune}: motif filters frozen for the first 2 epochs while the rest of the network adapts, then everything trains. This keeps the random later layers from wiping out the motifs early.
+\item \textbf{Shuffled motif} (control): like 3, but each motif's positions are shuffled first, keeping the weight values but destroying the motif.
+\end{enumerate}
+\emph{Ablations} (1\% and 10\% only, 3 seeds, 24 runs), each compared to condition 3: no warm-up, rescaled filters, random PWMs (Dirichlet-sampled columns, lengths matched to the real motifs) and single-nucleotide filters (all-A, C, G or T). These test whether any motif-shaped filter helps, or only real motifs. Training keeps the original hyperparameters (Adam at learning rate 0.002, batch size 128, dropout 0.4, early stopping with patience 10~\cite{deepstarr}) on a T4 GPU.
+
+\textbf{Data.}
+I will use the genome-wide UMI-STARR-seq data from \emph{Drosophila} S2 cells released with DeepSTARR~\cite{deepstarr}, which measures how strongly each DNA fragment activates a reporter gene, seperately for a developmental and a housekeeping promoter. It comes pre-split into 402,296 training, 40,570 validation and 41,186 test sequences of 249\,bp, with chromosome 2R held out. Labels are two log2 enrichment values per sequence, heavily skewed toward low activity since few windows are real enhancers. The data is FASTA plus tab-separated text, about 200\,MB on \href{https://doi.org/10.5281/zenodo.5502060}{Zenodo}. Motifs come from JASPAR 2024 CORE insects~\cite{jaspar} via pyJASPAR: 286 matrices from \emph{D.\ melanogaster}, 5 to 21\,bp long. Preprocessing is light: one-hot encoding, motif conversion, and nested 1\% and 10\% subsets fixed per seed so every condition sees the same data.
+
+\textbf{Evaluation and comparison to baselines.}
+Models are scored on held-out chromosome 2R using Pearson correlation (PCC) for each output separately, as DeepSTARR reports (0.68 developmental, 0.74 housekeeping~\cite{deepstarr}), plus PCC on active enhancers only, so a model cannot look good just by getting the many low values right. Every condition is compared to the random baseline with the same subsets and seeds. I fix the success criterion in advance: motif initialization helps at a given data fraction if its mean PCC beats random by at least 0.01 and by more than two seed standard deviations. The main figure is test PCC versus training set size, one line per condition and one panel per output, which shows directly whether the two enhancer types benefit differently. Either result answer the question. To see how motifs change, I convert each trained filter back into a motif from its most strongly activating subsequences~\cite{koo} and match it to JASPAR with Tomtom~\cite{tomtom}, and zero out filters one at a time to see which ones each output depends on.
+
+\textbf{Plan for the interim report.}
+First a pilot: one full-data random baseline run, to check my reimplementation reaches the published PCC and to measure run time before spending credits. If a full-data run takes over 3 hours, I drop to 2 seeds at 100\%, keeping the low-data comparisons intact. I will also do exploratory analysis (label distributions, developmental vs.\ housekeeping correlation, PCA of k-mer counts), write and test the motif conversion code, and if time allows run the main conditions at 1\%.
+
+\begin{thebibliography}{9}\small
+\setlength{\itemsep}{0pt}
+\bibitem{deepstarr} de Almeida, B.\,P., Reiter, F., Pagani, M. \& Stark, A. DeepSTARR predicts enhancer activity from DNA sequence and enables the de novo design of synthetic enhancers. \emph{Nature Genetics} 54, 613--624 (2022).
+\bibitem{jaspar} Rauluseviciute, I. et al. JASPAR 2024: 20th anniversary of the open-access database of transcription factor binding profiles. \emph{Nucleic Acids Research} 52, D174--D182 (2024).
+\bibitem{danq} Quang, D. \& Xie, X. DanQ: a hybrid convolutional and recurrent deep neural network for quantifying the function of DNA sequences. \emph{Nucleic Acids Research} 44, e107 (2016).
+\bibitem{explainn} Novakovsky, G., Fornes, O., Saraswat, M., Mostafavi, S. \& Wasserman, W.\,W. ExplaiNN: interpretable and transparent neural networks for genomics. \emph{Genome Biology} 24, 154 (2023).
+\bibitem{koo} Koo, P.\,K. \& Eddy, S.\,R. Representation learning of genomic sequence motifs with convolutional neural networks. \emph{PLOS Computational Biology} 15, e1007560 (2019).
+\bibitem{tomtom} Gupta, S., Stamatoyannopoulos, J.\,A., Bailey, T.\,L. \& Noble, W.\,S. Quantifying similarity between motifs. \emph{Genome Biology} 8, R24 (2007).
+\end{thebibliography}
+
+\end{document}
