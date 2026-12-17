@@ -4,7 +4,7 @@ COMS4762 (Machine Learning for Functional Genomics) project, Nathan Haile.
 
 Does starting DeepSTARR's first-layer filters from known JASPAR motifs help it predict enhancer activity from less data, and how do those motifs change during training?
 
-**Short answer:** motif initialization raised test PCC by about 0.03 for a DeepSTARR version with wide 384×19 first-layer filters at 10% of the data, but the original 256×7 model with random filters did better than every motif model. Control filters with no real motif content gave most of the same gain. Details are in `final_report/final_report.pdf`.
+**Short answer:** motif initialization raised test PCC by about 0.03 for a DeepSTARR version with wide 384×19 first-layer filters at 10% of the data, but the original 256×7 model with random filters did better than every motif model. Control filters with no real motif content gave most of the same gain. A ridge regression on JASPAR motif scan scores matches the best CNN at 10% of the data, so motif content carries much of the signal where data is scarce. Details are in `final_report/final_report.pdf`.
 
 ## Setup
 
@@ -44,6 +44,8 @@ Every run appends a row to `results/runs.csv`. Figures go to `figures/` as PDF a
 - `scripts/run_grid.py`: final experiment grid (all conditions × 10/25/100% × 3 seeds), resumable
 - `scripts/analyze_models.py`: motif analysis of the full-data models
 - `scripts/plot_results.py`: interim bar chart of test PCC for every run in `results/runs.csv`
+- `scripts/motif_ridge.py`: ridge regression on JASPAR motif scan scores, the motif-only baseline (`results/motif_ridge.csv`)
+- `scripts/plot_eda.py`: label distribution figure for the final report (`figures/fig_final_eda.*`)
 
 ## Reports
 

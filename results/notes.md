@@ -60,3 +60,16 @@ Running log of findings. Numbers come from the notebook outputs and `results/run
 - **Motif prior:** λ chosen on validation (seed 0) = 0.01 from {0.001, 0.01, 0.1, 1}. Drift 0.728, PCC +0.033 / +0.029 vs random. No better than plain fine-tuning.
 - **Motif analysis (100%, seed 0, Tomtom q < 0.05):** filters matching any JASPAR motif: random 20%, frozen 73%, fine-tuned 42%. Motif filters still matching their own motif: frozen 92% (sanity check of the method), fine-tuned 29%.
 - **Filter importance (single-filter ablation):** in the fine-tuned model, 17 of the top 20 filters for each output are among the 98 random filters, which carry 58% of the total PCC drop (they are 26% of filters). In the frozen model the top 20 are all motif filters and random filters carry 16–19%. Frozen model, top motif filters: dev GATAd, so, Mitf, Doc2; hk Hsf, schlank, ken, ZIPIC. Trl ranks 11th (dev) and 14th (hk). Dref ranks 371st of 384 for hk. Single-filter ablation underrates redundant motifs (JASPAR has several GATA motifs).
+
+## After the professor's feedback on the final report (Dec 17, 2026)
+
+**Ridge on JASPAR motif scan scores** (`scripts/motif_ridge.py`, `results/motif_ridge.csv`). Every sequence is scanned with the 286 JASPAR insect motifs on both strands (log2 odds against a uniform background). Each motif gives two features, its best hit and its summed odds over all positions. Ridge penalty picked on validation.
+
+- Feature sets on the full training set (test PCC dev / hk): max hit only 0.481 / 0.510, summed odds only 0.504 / 0.538, both 0.520 / 0.564. "Both" was best on validation and is what the report quotes.
+- Against the other baselines at 100%: 5-mer ridge 0.516 / 0.549, DeepSTARR 256×7 0.672 / 0.752. So motif content alone is barely better than plain 5-mer counts, and far below the CNN.
+- The ridge saturates almost immediately: 10% of the data gives 0.511 / 0.557, 25% gives 0.517 / 0.562, 100% gives 0.520 / 0.564.
+- **The interesting bit:** at 10% the motif ridge matches the best CNN for dev (0.511 vs 0.513 for random 256×7), beats every motif-initialized CNN, and is far above random 384×19 (0.461). On active sequences at 10% it beats every CNN (0.251 vs 0.189). The CNN only pulls ahead with more data, so its advantage is in what it learns beyond which motifs are present.
+
+**EDA figure** (`scripts/plot_eda.py` → `figures/fig_final_eda.*`): label distributions with the 90th-percentile active thresholds marked, plus hk against dev (r = 0.43). The final report had no EDA figure before.
+
+**Active-sequence PCC** is now reported in the final report. At 10%, fine-tuned motifs gain 0.025 dev and 0.019 hk over random 384×19, neither clearly passing the pre-registered rule (the per-seed SDs are 0.012 and 0.010). Random 256×7 stays best (0.189 dev, 0.558 hk).
